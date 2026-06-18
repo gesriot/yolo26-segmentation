@@ -1,0 +1,15 @@
+[package]
+name = "yolo-seg-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "yolo26-seg"
+path = "src/main.rs"
+
+[dependencies]
+yolo-seg = { path = "../yolo-seg" }
+opencv = { workspace = true, features = ["imgcodecs", "imgproc"] }
+anyhow.workspace = true
+clap = { version = "4", features = ["derive"] }

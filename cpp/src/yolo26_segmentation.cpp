@@ -128,7 +128,10 @@ cv::Mat reconstruct_box_mask(const float* coefficients, const cv::Mat& prototype
 
 Yolo26Segmenter::Yolo26Segmenter(const std::filesystem::path& model_path,
                                  Yolo26Config config)
-    : config_(config), network_(cv::dnn::readNet(model_path.string()))
+    : config_(config),
+      // The new OpenCV 5 graph engine cannot load these YOLO26 ONNX exports, so
+      // the classic engine is used explicitly.
+      network_(cv::dnn::readNet(model_path.string(), "", "", cv::dnn::ENGINE_CLASSIC))
 {
     if (config_.input_width <= 0 || config_.input_height <= 0) {
         throw std::invalid_argument("YOLO26 input dimensions must be positive");

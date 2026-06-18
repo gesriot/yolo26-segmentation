@@ -16,7 +16,7 @@
         "CMAKE_CXX_STANDARD": "20",
         "CMAKE_CXX_STANDARD_REQUIRED": "ON",
         "CMAKE_CXX_EXTENSIONS": "OFF",
-        "OpenCV_DIR": "${sourceDir}/third_party/opencv/5.0.0/install/lib/cmake/opencv5"
+        "OpenCV_DIR": "${sourceDir}/third_party/opencv/5.0.0-alpha/install/lib/cmake/opencv5"
       }
     }
   ],

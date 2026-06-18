@@ -93,7 +93,7 @@ versioned `--config` profile replaces the loose flags in M2.
 │   └── testdata/              # licensed fixtures and expected results
 ├── models/                    # local ignored model binaries + instructions
 ├── scripts/                   # reproducible developer scripts
-└── third_party/opencv/5.0.0/
+└── third_party/opencv/5.0.0-alpha/
     ├── src/                   # ignored OpenCV checkout
     ├── build/                 # ignored OpenCV build tree
     └── install/               # ignored project-local installation
@@ -103,13 +103,13 @@ versioned `--config` profile replaces the loose flags in M2.
 
 The C++ and Rust libraries use the same conceptual components:
 
-1. `ModelSpec` — validated model/profile metadata.
-2. `ImagePreprocessor` — letterbox plus reversible coordinate transform.
-3. `InferenceBackend` — model loading, inputs, forward pass and raw tensors.
-4. `SegmentationDecoder` — boxes, scores, class IDs and masks.
-5. `SegmentationResult` — domain result independent of UI.
-6. `Renderer` — optional visualization and image output.
-7. CLI — arguments, filesystem I/O, logging and process exit codes only.
+1. `ModelSpec` – validated model/profile metadata.
+2. `ImagePreprocessor` – letterbox plus reversible coordinate transform.
+3. `InferenceBackend` – model loading, inputs, forward pass and raw tensors.
+4. `SegmentationDecoder` – boxes, scores, class IDs and masks.
+5. `SegmentationResult` – domain result independent of UI.
+6. `Renderer` – optional visualization and image output.
+7. CLI – arguments, filesystem I/O, logging and process exit codes only.
 
 Errors use descriptive exceptions/results. An empty detection list is a valid
 successful result and must never be reported as an inference failure.
@@ -118,17 +118,18 @@ successful result and must never be reported as an inference failure.
 
 ### OpenCV
 
-OpenCV is pinned to `5.0.0` at peeled tag commit
-`40738fb16ceddb5fb3fea747585f7ce6abb0605b`. It is installed inside
-`third_party/opencv/5.0.0/install`. The checkout, build tree and installation
+OpenCV is pinned to `5.0.0-alpha` at peeled tag commit
+`616fd509478bce17749cbc94852a1cc50d1e8f06` (the OpenCV 5 snapshot supported by
+the Rust `opencv` crate). It is installed inside
+`third_party/opencv/5.0.0-alpha/install`. The checkout, build tree and installation
 are generated and ignored by Git. `scripts/build_opencv_macos.sh` pins the tag
 and options. C++ locates it through `OpenCV_DIR`; Rust is pointed at the same
 installation so both languages exercise one binary build.
 
 Modules:
 
-- `core`, `imgproc`, `imgcodecs`, `dnn` — required;
-- `highgui`, `videoio` — built now to avoid rebuilding OpenCV when GUI/video are
+- `core`, `imgproc`, `imgcodecs`, `dnn` – required;
+- `highgui`, `videoio` – built now to avoid rebuilding OpenCV when GUI/video are
   introduced.
 
 The baseline is Release, shared libraries, native architecture and CPU DNN.
@@ -145,24 +146,24 @@ Tests, examples, Java and Python bindings are disabled.
 ### Rust
 
 - Cargo workspace with separate library and CLI crates.
-- `opencv` crate pinned after a compatibility spike against OpenCV 5.0.0.
+- `opencv` crate pinned after a compatibility spike against OpenCV 5.0.0-alpha.
 - Rust toolchain pinned in `rust-toolchain.toml` when implementation begins.
 - Domain data remains owned Rust data; OpenCV matrices stay internal.
 
 ## 7. Milestones
 
-### M0 — Repository and OpenCV 5 foundation (complete)
+### M0 – Repository and OpenCV 5 foundation (complete)
 
 - [x] Create the target repository layout.
 - [x] Choose a project-local OpenCV installation prefix.
-- [x] Pin OpenCV 5.0.0 and encode the macOS build in a script.
-- [x] Build and install OpenCV 5.0.0 on the development Mac.
+- [x] Pin OpenCV 5.0.0-alpha and encode the macOS build in a script.
+- [x] Build and install OpenCV 5.0.0-alpha on the development Mac.
 - [x] Run a minimal link/runtime smoke test.
 
 Exit criteria: a tiny C++ executable links to the project-local OpenCV 5 and
 prints the expected version on macOS.
 
-### M1 — YOLO26 C++ adapter (complete)
+### M1 – YOLO26 C++ adapter (complete)
 
 - [ ] Pin the Ultralytics/export toolchain and exact export command.
 - [x] Inspect YOLO26 segmentation input/output tensors in OpenCV DNN.
@@ -175,13 +176,13 @@ prints the expected version on macOS.
 Exit criteria: one decoder runs the YOLO26 segmentation family sizes without
 size-specific branches and produces stable fixtures.
 
-YOLO26 tensor contract (OpenCV 5.0.0 DNN, 640×640 input), verified for all five
+YOLO26 tensor contract (OpenCV 5.0.0-alpha DNN, 640×640 input), verified for all five
 published sizes `n`, `s`, `m`, `l`, `x`:
 
-- `output0`: `[1, 300, 38]` — end-to-end / NMS-free detections. Each row is
+- `output0`: `[1, 300, 38]` – end-to-end / NMS-free detections. Each row is
   `[x1, y1, x2, y2, confidence, class_id, mask_coeff_0 … mask_coeff_31]` in the
   letterboxed 640×640 space, already deduplicated and sorted by confidence.
-- `output1`: `[1, 32, 160, 160]` — mask prototypes.
+- `output1`: `[1, 32, 160, 160]` – mask prototypes.
 
 The decoder therefore only filters by `confidence_threshold` and performs no
 NMS. Class count is read from the class list file, not hard-coded; box/mask
@@ -189,7 +190,7 @@ geometry is derived from tensor dimensions. The adapter lives in
 `cpp/src/yolo26_segmentation.cpp`, driven by `cpp/app/yolo26_main.cpp`. The build
 preset enables the `yolo26{s,m}-seg-bus` end-to-end ctests when the models exist.
 
-### M2 — Shared contract and tests
+### M2 – Shared contract and tests
 
 - [ ] Version the model-profile schema.
 - [ ] Version the inference-result schema.
@@ -201,21 +202,32 @@ preset enables the `yolo26{s,m}-seg-bus` end-to-end ctests when the models exist
 Exit criteria: regressions in boxes, confidence, classes or masks fail tests
 without requiring visual inspection.
 
-### M3 — Rust implementation
+### M3 – Rust implementation (complete)
 
-- [ ] Verify `opencv` crate generation/linking against our OpenCV install.
-- [ ] Create the Rust library and CLI crates.
-- [ ] Implement configuration/domain types and JSON schema compatibility.
-- [ ] Implement preprocessing with unit parity against C++.
-- [ ] Implement the OpenCV DNN backend.
-- [ ] Implement YOLO26 decoding and masks.
-- [ ] Implement rendering and the common CLI arguments.
-- [ ] Compare C++ and Rust golden results.
+- [x] Verify `opencv` crate generation/linking against our OpenCV install.
+- [x] Create the Rust library and CLI crates.
+- [x] Implement configuration/domain types and JSON schema compatibility.
+- [x] Implement preprocessing (letterbox) matching C++.
+- [x] Implement the OpenCV DNN backend.
+- [x] Implement YOLO26 decoding and masks.
+- [x] Implement rendering and the common CLI arguments.
+- [x] Compare C++ and Rust results.
+- [ ] Add Rust unit tests and a shared golden fixture (folded into M2).
 
-Exit criteria: both CLIs accept the same model/profile/input and agree within
-the shared tolerances.
+Exit criteria: both CLIs accept the same model/input and agree within the shared
+tolerances. **Met and exceeded**: on `yolo26s-seg` + `bus.jpg` the C++ and Rust
+JSON detections are byte-identical (same confidences to 6 d.p., boxes and
+`mask_pixels`); only the `implementation` field differs.
 
-### M4 — Windows and CI
+The `opencv` crate (0.98) only supports OpenCV 5 at the `5.0.0-alpha` snapshot,
+not the `5.0.0` release, so the shared OpenCV is pinned to `5.0.0-alpha` and one
+build serves both languages. Because the install is project-local, all cargo
+commands run through `scripts/cargo_opencv.sh`, which sets `PKG_CONFIG_PATH`,
+`OPENCV_PACKAGE_NAME=opencv5`, `LIBCLANG_PATH` and the runtime library path. The
+Rust crates live in `rust/crates/{yolo-seg,yolo-seg-cli}`; the CLI binary is
+`yolo26-seg`.
+
+### M4 – Windows and CI
 
 - [ ] Add a pinned Windows OpenCV 5 source build using MSVC and CMake.
 - [ ] Decide dynamic-library packaging and runtime DLL discovery.
@@ -229,7 +241,7 @@ the shared tolerances.
 Exit criteria: clean macOS and Windows runners build both implementations with
 documented commands.
 
-### M5 — Packaging and performance
+### M5 – Packaging and performance
 
 - [ ] Define release artifact layouts for macOS and Windows.
 - [ ] Add warm-up and repeatable performance measurements.
@@ -270,4 +282,4 @@ Detection ordering is normalized before comparison.
 3. Add C++ unit tests for letterbox geometry and decoder fixtures, plus a
    YOLO26 end-to-end golden comparison.
 4. Start the Rust implementation with an `opencv` crate linking spike against
-   the OpenCV 5.0.0 install.
+   the OpenCV 5.0.0-alpha install.

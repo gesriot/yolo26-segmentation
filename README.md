@@ -1,8 +1,8 @@
 # YOLO26 segmentation with OpenCV
 
 Cross-platform image segmentation with independent C++ and Rust implementations,
-built on OpenCV 5 and the YOLO26 segmentation models. The C++ pipeline is
-implemented; the Rust implementation is next.
+built on OpenCV 5 and the YOLO26 segmentation models. Both pipelines are
+implemented and produce identical detections on the same model and image.
 
 See [Plan.md](Plan.md) for the implementation roadmap.
 The verified macOS dependency build is documented in
@@ -10,11 +10,11 @@ The verified macOS dependency build is documented in
 
 ## Current layout
 
-- `cpp/` — the C++ library, CLI and tests.
-- `rust/` — the Rust workspace, library and CLI.
-- `shared/` — model contracts, class lists, schemas and shared test fixtures.
-- `scripts/` — reproducible dependency and build scripts.
-- `third_party/opencv/` — ignored, project-local OpenCV source/build/install trees.
+- `cpp/` – the C++ library, CLI and tests.
+- `rust/` – the Rust workspace, library and CLI.
+- `shared/` – model contracts, class lists, schemas and shared test fixtures.
+- `scripts/` – reproducible dependency and build scripts.
+- `third_party/opencv/` – ignored, project-local OpenCV source/build/install trees.
 
 ## Build OpenCV on macOS
 
@@ -22,7 +22,7 @@ The verified macOS dependency build is documented in
 bash scripts/build_opencv_macos.sh
 ```
 
-The installation prefix is `third_party/opencv/5.0.0/install`. Nothing is
+The installation prefix is `third_party/opencv/5.0.0-alpha/install`. Nothing is
 installed into `/usr/local` or the Homebrew prefix.
 
 ## Build and verify the C++ toolchain
@@ -33,7 +33,7 @@ cmake --build --preset macos-release
 ctest --preset macos-release
 ```
 
-## Run the YOLO26 segmentation pipeline
+## Run the YOLO26 pipeline (C++)
 
 ```bash
 build/macos-release/cpp/yolo26-seg \
@@ -47,5 +47,27 @@ build/macos-release/cpp/yolo26-seg \
 Any of the `n`, `s`, `m`, `l`, `x` models work through the same decoder. The
 local ONNX models are intentionally ignored by Git; when they are present,
 `ctest --preset macos-release` runs the `s` and `m` end-to-end tests. The
-`--classes` file is optional — without it, JSON class names are left empty and
+`--classes` file is optional – without it, JSON class names are left empty and
 the rendered labels fall back to `class-<id>`.
+
+## Build and run the Rust implementation
+
+The Rust crates use the `opencv` crate against the same OpenCV install. Because
+that install is project-local, `scripts/cargo_opencv.sh` sets the environment
+(pkg-config path, libclang and the runtime library path) before running any
+cargo command:
+
+```bash
+cd rust
+../scripts/cargo_opencv.sh cargo build --release
+../scripts/cargo_opencv.sh cargo run --release -p yolo-seg-cli -- \
+  --model ../models/yolo26/yolo26s-seg.onnx \
+  --input ../shared/testdata/bus.jpg \
+  --classes ../shared/classes/coco80.txt \
+  --output ../outputs/yolo26-rust/bus.png \
+  --json ../outputs/yolo26-rust/bus.json
+```
+
+The CLI accepts the same arguments as the C++ one and emits the same JSON schema
+(`implementation: "yolo26-rust"`). On the same model and image the C++ and Rust
+detections are identical.

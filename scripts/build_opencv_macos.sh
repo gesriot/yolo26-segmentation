@@ -2,12 +2,14 @@
 set -euo pipefail
 
 readonly ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-readonly OPENCV_VERSION="${OPENCV_VERSION:-5.0.0}"
+readonly OPENCV_VERSION="${OPENCV_VERSION:-5.0.0-alpha}"
 
 case "${OPENCV_VERSION}" in
-    5.0.0)
-        readonly OPENCV_COMMIT="40738fb16ceddb5fb3fea747585f7ce6abb0605b"
-        readonly DEFAULT_OPENCV_ROOT="${ROOT_DIR}/third_party/opencv/5.0.0"
+    5.0.0-alpha)
+        # Pinned to the snapshot the opencv Rust crate supports, so one OpenCV
+        # build serves both the C++ and Rust implementations.
+        readonly OPENCV_COMMIT="616fd509478bce17749cbc94852a1cc50d1e8f06"
+        readonly DEFAULT_OPENCV_ROOT="${ROOT_DIR}/third_party/opencv/5.0.0-alpha"
         ;;
     *)
         printf 'Unsupported OpenCV version: %s\n' "${OPENCV_VERSION}" >&2
