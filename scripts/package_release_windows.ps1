@@ -60,6 +60,38 @@ if (Test-Path -LiteralPath $stagingRoot) {
 }
 New-Item -ItemType Directory -Force -Path $stagingRoot | Out-Null
 
+function Copy-OpenCvThirdPartyLicenses {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Destination
+    )
+
+    $installedLicenses = Join-Path $opencvRoot 'install\share\licenses\opencv5'
+    if (Test-Path -LiteralPath $installedLicenses -PathType Container) {
+        Copy-Item -LiteralPath $installedLicenses -Destination $Destination -Recurse
+        return
+    }
+
+    # OpenCV's Windows install does not always emit share/licenses. The pinned
+    # source checkout is always present, so preserve the bundled dependencies'
+    # license files directly from there instead of failing the runtime package.
+    $sourceLicenseRoot = Join-Path $opencvRoot 'src\3rdparty'
+    $sourceLicenses = @(
+        Get-ChildItem -LiteralPath $sourceLicenseRoot -File -Recurse |
+            Where-Object { $_.Name -match '(?i)(license|copying|copyright)' }
+    )
+    if ($sourceLicenses.Count -eq 0) {
+        throw "No OpenCV third-party licenses were found below $sourceLicenseRoot"
+    }
+
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    foreach ($license in $sourceLicenses) {
+        $relativePath = [IO.Path]::GetRelativePath($sourceLicenseRoot, $license.FullName)
+        $archiveName = $relativePath -replace '[\\/:*?"<>|]', '_'
+        Copy-Item -LiteralPath $license.FullName -Destination (Join-Path $Destination $archiveName)
+    }
+}
+
 function New-ReleasePackage {
     param(
         [Parameter(Mandatory = $true)]
@@ -92,8 +124,8 @@ function New-ReleasePackage {
         -Destination (Join-Path $packageDirectory 'MODEL_REQUIRED.md')
     Copy-Item -LiteralPath (Join-Path $opencvRoot 'src\LICENSE') `
         -Destination (Join-Path $packageDirectory 'licenses\OpenCV-LICENSE')
-    Copy-Item -LiteralPath (Join-Path $opencvRoot 'install\share\licenses\opencv5') `
-        -Destination (Join-Path $packageDirectory 'licenses\OpenCV-third-party') -Recurse
+    Copy-OpenCvThirdPartyLicenses `
+        -Destination (Join-Path $packageDirectory 'licenses\OpenCV-third-party')
     Copy-Item -LiteralPath $opencvDlls.FullName -Destination $packageDirectory
     Copy-Item -LiteralPath $crtDlls.FullName -Destination $packageDirectory
 

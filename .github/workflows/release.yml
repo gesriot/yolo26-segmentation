@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - name: Check out release tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ env.RELEASE_TAG }}
@@ -70,7 +70,7 @@ jobs:
         run: bash scripts/package_release_macos.sh "${RELEASE_TAG}"
 
       - name: Upload macOS archives
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-assets-macos
           path: dist/*.zip
@@ -83,7 +83,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - name: Check out release tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ env.RELEASE_TAG }}
@@ -116,7 +116,7 @@ jobs:
         run: .\scripts\package_release_windows.ps1 -Version $env:RELEASE_TAG
 
       - name: Upload Windows archives
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-assets-windows
           path: dist/*.zip
@@ -131,7 +131,7 @@ jobs:
       contents: write
     steps:
       - name: Download all release archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: release-assets-*
           path: release-assets
