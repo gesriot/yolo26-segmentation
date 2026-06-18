@@ -5,6 +5,7 @@ build/
 cmake-build-*/
 target/
 out/
+/dist/
 
 # Project-local OpenCV checkout, build tree and installation
 /third_party/opencv/*

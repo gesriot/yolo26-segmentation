@@ -8,7 +8,7 @@
   "configurePresets": [
     {
       "name": "macos-release",
-      "displayName": "macOS arm64 Release with OpenCV 5",
+      "displayName": "macOS native Release with OpenCV 5",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/macos-release",
       "cacheVariables": {

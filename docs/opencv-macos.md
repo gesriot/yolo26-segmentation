@@ -16,9 +16,9 @@ The build is configured by `scripts/build_opencv_macos.sh` with:
 
 - modules: `core`, `imgproc`, `imgcodecs`, `dnn`, `highgui`, `videoio`;
 - video capture: AVFoundation;
-- bundled Protobuf;
+- bundled Protobuf and image codecs;
 - OpenCL: disabled for a deterministic CPU baseline;
-- FFmpeg and GStreamer: disabled;
+- FFmpeg, GStreamer, IPP, OpenEXR, OpenJPEG, TIFF and WebP: disabled;
 - Python, Java, tests, examples and applications: disabled.
 
 ## Prerequisites

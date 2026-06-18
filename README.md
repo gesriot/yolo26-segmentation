@@ -10,6 +10,22 @@ The verified macOS dependency build is documented in
 The Windows build is documented in
 [`docs/opencv-windows.md`](docs/opencv-windows.md).
 
+## Release archives
+
+Pushing a version tag (the first one is `v0.9.0`) runs the release workflow on
+`macos-15` and `windows-latest`. GitHub Releases receives exactly four archives:
+
+- `yolo26-seg-v0.9.0-cpp-macos-15.zip`;
+- `yolo26-seg-v0.9.0-rust-macos-15.zip`;
+- `yolo26-seg-v0.9.0-cpp-windows-latest.zip`;
+- `yolo26-seg-v0.9.0-rust-windows-latest.zip`.
+
+Each archive contains its CLI, the OpenCV 5 runtime built by GitHub Actions,
+the COCO class list, a sample image and licenses. Windows archives also contain
+the MSVC runtime. ONNX models are deliberately excluded. See
+[`docs/releases.md`](docs/releases.md) for the release procedure and archive
+layout.
+
 ## Current layout
 
 - `cpp/` – the C++ library, CLI and tests.

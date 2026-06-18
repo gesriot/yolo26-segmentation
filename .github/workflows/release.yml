@@ -1,0 +1,165 @@
+name: Release binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing tag to build and publish
+        required: true
+        default: v0.9.0
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+
+jobs:
+  build-macos:
+    name: Build macos-15 assets
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Validate release tag
+        shell: bash
+        run: |
+          [[ "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
+          test "$(git rev-list -n 1 "${RELEASE_TAG}")" = "$(git rev-parse HEAD)"
+
+      - name: Select pinned Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.96.0
+          rustc --version
+
+      - name: Build OpenCV 5
+        run: bash scripts/build_opencv_macos.sh
+
+      - name: Build and test C++
+        shell: bash
+        run: |
+          cmake --preset macos-release
+          cmake --build --preset macos-release --parallel
+          ctest --preset macos-release
+
+      - name: Build and test Rust
+        working-directory: rust
+        shell: bash
+        run: |
+          ../scripts/cargo_opencv.sh cargo build --release --locked --workspace
+          ../scripts/cargo_opencv.sh cargo test --release --locked --workspace
+
+      - name: Package macOS archives
+        shell: bash
+        run: bash scripts/package_release_macos.sh "${RELEASE_TAG}"
+
+      - name: Upload macOS archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-macos
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  build-windows:
+    name: Build windows-latest assets
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Validate release tag
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$') {
+            throw "Invalid release tag: $env:RELEASE_TAG"
+          }
+          $tagCommit = (git rev-list -n 1 $env:RELEASE_TAG).Trim()
+          $headCommit = (git rev-parse HEAD).Trim()
+          if ($tagCommit -ne $headCommit) {
+            throw "Checked-out commit $headCommit does not match $env:RELEASE_TAG ($tagCommit)."
+          }
+
+      - name: Select pinned Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.96.0
+          rustc --version
+
+      - name: Build OpenCV, C++ and Rust
+        shell: pwsh
+        run: .\scripts\build_ci_windows.ps1
+
+      - name: Package Windows archives
+        shell: pwsh
+        run: .\scripts\package_release_windows.ps1 -Version $env:RELEASE_TAG
+
+      - name: Upload Windows archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets-windows
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub release
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-assets-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify release assets
+        shell: bash
+        run: |
+          mapfile -t assets < <(find release-assets -maxdepth 1 -type f -name '*.zip' -print | sort)
+          if [[ "${#assets[@]}" -ne 4 ]]; then
+            printf 'Expected exactly four zip archives, found %s:\n' "${#assets[@]}" >&2
+            printf '  %s\n' "${assets[@]}" >&2
+            exit 1
+          fi
+          printf '%s\n' "${assets[@]}"
+
+      - name: Create or update release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" release-assets/*.zip --clobber
+          else
+            gh release create "${RELEASE_TAG}" release-assets/*.zip \
+              --verify-tag \
+              --title "${RELEASE_TAG}" \
+              --generate-notes \
+              --notes "Prebuilt C++ and Rust binaries for macOS and Windows. ONNX models are intentionally not included."
+          fi

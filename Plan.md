@@ -229,11 +229,11 @@ Rust crates live in `rust/crates/{yolo-seg,yolo-seg-cli}`; the CLI binary is
 
 ### M4 – Windows and CI
 
-- [ ] Add a pinned Windows OpenCV 5 source build using MSVC and CMake.
-- [ ] Decide dynamic-library packaging and runtime DLL discovery.
-- [ ] Add macOS C++ build/test CI.
-- [ ] Add Windows C++ build/test CI.
-- [ ] Add Rust build/test jobs for both systems.
+- [x] Add a pinned Windows OpenCV 5 source build using MSVC and CMake.
+- [x] Decide dynamic-library packaging and runtime DLL discovery.
+- [x] Add macOS C++ build/test CI.
+- [x] Add Windows C++ build/test CI.
+- [x] Add Rust build/test jobs for both systems.
 - [ ] Cache OpenCV builds by version/options/toolchain.
 - [ ] Run cross-language fixture comparison in CI where licensing/model size
       permits it.
@@ -243,7 +243,7 @@ documented commands.
 
 ### M5 – Packaging and performance
 
-- [ ] Define release artifact layouts for macOS and Windows.
+- [x] Define release artifact layouts for macOS and Windows.
 - [ ] Add warm-up and repeatable performance measurements.
 - [ ] Profile preprocessing, inference, mask reconstruction and rendering.
 - [ ] Evaluate optional accelerated inference backends based on measurements.
@@ -281,5 +281,5 @@ Detection ordering is normalized before comparison.
 2. Version the shared model-profile and result schemas from the YOLO26 output.
 3. Add C++ unit tests for letterbox geometry and decoder fixtures, plus a
    YOLO26 end-to-end golden comparison.
-4. Start the Rust implementation with an `opencv` crate linking spike against
-   the OpenCV 5.0.0-alpha install.
+4. Run the `v0.9.0` release workflow on GitHub-hosted macOS and Windows runners
+   and retain the four packaged-runtime smoke tests as release gates.
