@@ -18,18 +18,47 @@
         "CMAKE_CXX_EXTENSIONS": "OFF",
         "OpenCV_DIR": "${sourceDir}/third_party/opencv/5.0.0-alpha/install/lib/cmake/opencv5"
       }
+    },
+    {
+      "name": "windows-release",
+      "displayName": "Windows x64 MSVC Release with OpenCV 5",
+      "generator": "NMake Makefiles",
+      "binaryDir": "${sourceDir}/build/windows-release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_STANDARD": "20",
+        "CMAKE_CXX_STANDARD_REQUIRED": "ON",
+        "CMAKE_CXX_EXTENSIONS": "OFF",
+        "OpenCV_DIR": "${sourceDir}/third_party/opencv/5.0.0-alpha/install/lib/cmake/opencv5/lib"
+      }
     }
   ],
   "buildPresets": [
     {
       "name": "macos-release",
       "configurePreset": "macos-release"
+    },
+    {
+      "name": "windows-release",
+      "configurePreset": "windows-release"
     }
   ],
   "testPresets": [
     {
       "name": "macos-release",
       "configurePreset": "macos-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-release",
+      "configurePreset": "windows-release",
       "output": {
         "outputOnFailure": true
       }

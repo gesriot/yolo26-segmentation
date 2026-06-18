@@ -7,6 +7,8 @@ implemented and produce identical detections on the same model and image.
 See [Plan.md](Plan.md) for the implementation roadmap.
 The verified macOS dependency build is documented in
 [`docs/opencv-macos.md`](docs/opencv-macos.md).
+The Windows build is documented in
+[`docs/opencv-windows.md`](docs/opencv-windows.md).
 
 ## Current layout
 
@@ -71,3 +73,18 @@ cd rust
 The CLI accepts the same arguments as the C++ one and emits the same JSON schema
 (`implementation: "yolo26-rust"`). On the same model and image the C++ and Rust
 detections are identical.
+
+## Build and verify everything on Windows
+
+Open an ordinary PowerShell terminal from the repository root and run:
+
+```powershell
+.\scripts\build_windows.ps1
+```
+
+The script locates and activates the MSVC x64 environment, builds the pinned
+OpenCV 5 snapshot into `third_party/opencv/5.0.0-alpha/install`, builds both
+implementations, runs CTest and Cargo tests, and (when a local ONNX model is
+present) compares the C++ and Rust end-to-end detections. OpenCV is not installed
+globally. See [`docs/opencv-windows.md`](docs/opencv-windows.md) for prerequisites,
+individual commands and troubleshooting.

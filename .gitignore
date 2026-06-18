@@ -9,6 +9,8 @@ out/
 # Project-local OpenCV checkout, build tree and installation
 /third_party/opencv/*
 !/third_party/opencv/README.md
+/third_party/libclang/
+/third_party/tools/
 
 # Local reference project, not part of this repository
 /third_party/rusty_yolo/

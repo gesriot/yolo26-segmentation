@@ -41,15 +41,12 @@ if(YOLO_SEG_BUILD_YOLO26)
     target_link_libraries(yolo26-seg PRIVATE yolo-seg-cpp)
 
     if(BUILD_TESTING)
-        set(LOCAL_YOLO26S_MODEL "${PROJECT_SOURCE_DIR}/models/yolo26/yolo26s-seg.onnx")
-        set(LOCAL_YOLO26M_MODEL "${PROJECT_SOURCE_DIR}/models/yolo26/yolo26m-seg.onnx")
         set(LOCAL_YOLO26_IMAGE "${PROJECT_SOURCE_DIR}/shared/testdata/bus.jpg")
         set(LOCAL_COCO_CLASSES "${PROJECT_SOURCE_DIR}/shared/classes/coco80.txt")
         file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/test-output")
 
-        foreach(model_size IN ITEMS s m)
-            string(TOUPPER "${model_size}" model_size_upper)
-            set(model_path "${LOCAL_YOLO26${model_size_upper}_MODEL}")
+        foreach(model_size IN ITEMS n s m)
+            set(model_path "${PROJECT_SOURCE_DIR}/models/yolo26/yolo26${model_size}-seg.onnx")
             if(EXISTS "${model_path}" AND EXISTS "${LOCAL_YOLO26_IMAGE}")
                 add_test(
                     NAME "yolo26${model_size}-seg-bus"

@@ -8,6 +8,6 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
-opencv = { version = "0.98", default-features = false }
+opencv = { version = "0.98", default-features = false, features = ["clang-runtime"] }
 anyhow = "1"
 thiserror = "2"
