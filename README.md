@@ -1,0 +1,51 @@
+# YOLO26 segmentation with OpenCV
+
+Cross-platform image segmentation with independent C++ and Rust implementations,
+built on OpenCV 5 and the YOLO26 segmentation models. The C++ pipeline is
+implemented; the Rust implementation is next.
+
+See [Plan.md](Plan.md) for the implementation roadmap.
+The verified macOS dependency build is documented in
+[`docs/opencv-macos.md`](docs/opencv-macos.md).
+
+## Current layout
+
+- `cpp/` — the C++ library, CLI and tests.
+- `rust/` — the Rust workspace, library and CLI.
+- `shared/` — model contracts, class lists, schemas and shared test fixtures.
+- `scripts/` — reproducible dependency and build scripts.
+- `third_party/opencv/` — ignored, project-local OpenCV source/build/install trees.
+
+## Build OpenCV on macOS
+
+```bash
+bash scripts/build_opencv_macos.sh
+```
+
+The installation prefix is `third_party/opencv/5.0.0/install`. Nothing is
+installed into `/usr/local` or the Homebrew prefix.
+
+## Build and verify the C++ toolchain
+
+```bash
+cmake --preset macos-release
+cmake --build --preset macos-release
+ctest --preset macos-release
+```
+
+## Run the YOLO26 segmentation pipeline
+
+```bash
+build/macos-release/cpp/yolo26-seg \
+  --model models/yolo26/yolo26s-seg.onnx \
+  --input shared/testdata/bus.jpg \
+  --classes shared/classes/coco80.txt \
+  --output outputs/yolo26/bus.png \
+  --json outputs/yolo26/bus.json
+```
+
+Any of the `n`, `s`, `m`, `l`, `x` models work through the same decoder. The
+local ONNX models are intentionally ignored by Git; when they are present,
+`ctest --preset macos-release` runs the `s` and `m` end-to-end tests. The
+`--classes` file is optional — without it, JSON class names are left empty and
+the rendered labels fall back to `class-<id>`.

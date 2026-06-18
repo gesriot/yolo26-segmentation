@@ -1,0 +1,24 @@
+.DS_Store
+
+# Local builds
+build/
+cmake-build-*/
+target/
+out/
+
+# Project-local OpenCV checkout, build tree and installation
+/third_party/opencv/*
+!/third_party/opencv/README.md
+
+# Local reference project, not part of this repository
+/third_party/rusty_yolo/
+
+# Models and generated inference artifacts
+models/**/*.onnx
+models/**/*.pt
+outputs/
+
+# Editor files
+.idea/
+.vscode/
+*.swp
