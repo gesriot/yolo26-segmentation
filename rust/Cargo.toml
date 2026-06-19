@@ -11,3 +11,8 @@ license = "MIT"
 opencv = { version = "0.98", default-features = false, features = ["clang-runtime"] }
 anyhow = "1"
 thiserror = "2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -57,8 +57,6 @@ struct Letterbox {
     scale: f64,
     left: i32,
     top: i32,
-    resized_width: i32,
-    resized_height: i32,
 }
 
 fn elapsed_ms(start: Instant) -> f64 {
@@ -113,8 +111,6 @@ fn letterbox(source: &Mat, target_width: i32, target_height: i32) -> Result<Lett
         scale,
         left,
         top,
-        resized_width,
-        resized_height,
     })
 }
 
@@ -138,7 +134,6 @@ fn reconstruct_box_mask(
     coefficients: &[f32],
     prototypes: &Mat,
     transform: &Letterbox,
-    source: Size,
     bbox: Rect,
     config: &Yolo26Config,
 ) -> Result<Mat> {
@@ -169,34 +164,30 @@ fn reconstruct_box_mask(
     let mask_grid = logits.reshape(1, proto_height)?;
     debug_assert_eq!(mask_grid.cols(), proto_width);
 
-    let mut input_mask = Mat::default();
+    // Map the source-space bbox into the prototype grid and upsample only that
+    // sub-region straight to the box. Resizing the full-frame mask per detection
+    // (proto -> input -> source) is wasteful when only the box is kept.
+    let fx = f64::from(proto_width) / f64::from(config.input_width);
+    let fy = f64::from(proto_height) / f64::from(config.input_height);
+    let to_proto_x = |sx: i32| (f64::from(transform.left) + f64::from(sx) * transform.scale) * fx;
+    let to_proto_y = |sy: i32| (f64::from(transform.top) + f64::from(sy) * transform.scale) * fy;
+
+    let x0 = (to_proto_x(bbox.x).floor() as i32).clamp(0, proto_width - 1);
+    let y0 = (to_proto_y(bbox.y).floor() as i32).clamp(0, proto_height - 1);
+    let x1 = (to_proto_x(bbox.x + bbox.width).ceil() as i32).clamp(x0 + 1, proto_width);
+    let y1 = (to_proto_y(bbox.y + bbox.height).ceil() as i32).clamp(y0 + 1, proto_height);
+
+    let proto_region = mask_grid.roi(Rect::new(x0, y0, x1 - x0, y1 - y0))?;
+    let mut box_region = Mat::default();
     opencv::imgproc::resize(
-        &mask_grid,
-        &mut input_mask,
-        Size::new(config.input_width, config.input_height),
+        &proto_region,
+        &mut box_region,
+        bbox.size(),
         0.0,
         0.0,
         opencv::imgproc::INTER_LINEAR,
     )?;
 
-    let content_rect = Rect::new(
-        transform.left,
-        transform.top,
-        transform.resized_width,
-        transform.resized_height,
-    );
-    let content = input_mask.roi(content_rect)?;
-    let mut source_mask = Mat::default();
-    opencv::imgproc::resize(
-        &content,
-        &mut source_mask,
-        source,
-        0.0,
-        0.0,
-        opencv::imgproc::INTER_LINEAR,
-    )?;
-
-    let box_region = source_mask.roi(bbox)?;
     let mut box_mask = Mat::default();
     core::compare(
         &box_region,
@@ -293,14 +284,8 @@ impl Yolo26Segmenter {
             if bbox.width == 0 || bbox.height == 0 {
                 continue;
             }
-            let mask = reconstruct_box_mask(
-                &row[6..],
-                &prototypes,
-                &transform,
-                source,
-                bbox,
-                &self.config,
-            )?;
+            let mask =
+                reconstruct_box_mask(&row[6..], &prototypes, &transform, bbox, &self.config)?;
             detections.push(Detection {
                 class_id: row[5].round() as i32,
                 confidence: row[4],
