@@ -18,7 +18,8 @@ Build a maintainable, reproducible image-segmentation project that:
 ## 2. Non-goals
 
 - CUDA, Core ML, DirectML, TensorRT and other accelerated backends.
-- Training or exporting models from this repository.
+- Training models in this repository. The smallest official checkpoint is
+  exported reproducibly for self-contained release archives.
 - A desktop GUI.
 - Video and camera streaming before single-image parity is established.
 - A custom C ABI between our C++ and Rust implementations.
@@ -165,7 +166,7 @@ prints the expected version on macOS.
 
 ### M1 – YOLO26 C++ adapter (complete)
 
-- [ ] Pin the Ultralytics/export toolchain and exact export command.
+- [x] Pin the Ultralytics/export toolchain and exact export command.
 - [x] Inspect YOLO26 segmentation input/output tensors in OpenCV DNN.
 - [x] Document the tensor contract.
 - [x] Implement `Yolo26SegmentationDecoder`.
@@ -235,8 +236,8 @@ Rust crates live in `rust/crates/{yolo-seg,yolo-seg-cli}`; the CLI binary is
 - [x] Add Windows C++ build/test CI.
 - [x] Add Rust build/test jobs for both systems.
 - [ ] Cache OpenCV builds by version/options/toolchain.
-- [ ] Run cross-language fixture comparison in CI where licensing/model size
-      permits it.
+- [x] Run cross-language fixture comparison in CI using the bundled YOLO26n
+      release model.
 
 Exit criteria: clean macOS and Windows runners build both implementations with
 documented commands.
@@ -272,14 +273,13 @@ Detection ordering is normalized before comparison.
   packaging tests separate from compile/link tests.
 - A custom model may have a different class list from COCO. Treat class names
   as profile data and validate count against tensor dimensions.
-- Model binaries may be too large for normal Git. Keep them ignored until we
-  choose between documented downloads, release assets or Git LFS.
+- Model binaries remain ignored by Git. CI exports YOLO26n once and transfers it
+  as a short-lived workflow artifact before embedding it in release ZIP files.
 
 ## 10. Immediate next actions
 
-1. Pin the YOLO26 export toolchain and record exact export commands/checksums.
-2. Version the shared model-profile and result schemas from the YOLO26 output.
-3. Add C++ unit tests for letterbox geometry and decoder fixtures, plus a
+1. Version the shared model-profile and result schemas from the YOLO26 output.
+2. Add C++ unit tests for letterbox geometry and decoder fixtures, plus a
    YOLO26 end-to-end golden comparison.
-4. Run the `v0.9.0` release workflow on GitHub-hosted macOS and Windows runners
-   and retain the four packaged-runtime smoke tests as release gates.
+3. Retain the `v0.9.0` workflow on GitHub-hosted macOS and Windows runners and
+   keep the four packaged-runtime smoke tests as release gates.

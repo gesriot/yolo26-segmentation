@@ -21,8 +21,9 @@ Pushing a version tag (the first one is `v0.9.0`) runs the release workflow on
 - `yolo26-seg-v0.9.0-rust-windows-latest.zip`.
 
 Each archive contains its CLI, the OpenCV 5 runtime built by GitHub Actions,
-the COCO class list, a sample image and licenses. Windows archives also contain
-the MSVC runtime. ONNX models are deliberately excluded. See
+the exported `yolo26n-seg.onnx` model, the COCO class list, a sample image and
+component licenses. Windows archives also contain the MSVC runtime. The project
+code is MIT licensed; the bundled Ultralytics model is AGPL-3.0. See
 [`docs/releases.md`](docs/releases.md) for the release procedure and archive
 layout.
 
@@ -64,7 +65,7 @@ build/macos-release/cpp/yolo26-seg \
 
 Any of the `n`, `s`, `m`, `l`, `x` models work through the same decoder. The
 local ONNX models are intentionally ignored by Git; when they are present,
-`ctest --preset macos-release` runs the `s` and `m` end-to-end tests. The
+`ctest --preset macos-release` runs the `n`, `s` and `m` end-to-end tests. The
 `--classes` file is optional – without it, JSON class names are left empty and
 the rendered labels fall back to `class-<id>`.
 

@@ -24,8 +24,45 @@ env:
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
 
 jobs:
+  prepare-model:
+    name: Export bundled YOLO26n model
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v8
+        with:
+          enable-cache: true
+
+      - name: Export official checkpoint to ONNX
+        shell: bash
+        run: uv run --script --locked scripts/export_yolo26n.py --output-dir release-model
+
+      - name: Verify model artifact
+        shell: bash
+        run: |
+          test -s release-model/yolo26n-seg.onnx
+          test -s release-model/MODEL_INFO.md
+          test -s release-model/ULTRALYTICS-AGPL-3.0.txt
+          sha256sum release-model/*
+
+      - name: Upload model for platform builds
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-model
+          path: release-model/*
+          if-no-files-found: error
+          retention-days: 7
+
   build-macos:
     name: Build macos-15 assets
+    needs: prepare-model
     runs-on: macos-15
     timeout-minutes: 180
     steps:
@@ -40,6 +77,12 @@ jobs:
         run: |
           [[ "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]
           test "$(git rev-list -n 1 "${RELEASE_TAG}")" = "$(git rev-parse HEAD)"
+
+      - name: Download bundled model
+        uses: actions/download-artifact@v8
+        with:
+          name: release-model
+          path: models/yolo26
 
       - name: Select pinned Rust toolchain
         shell: bash
@@ -79,6 +122,7 @@ jobs:
 
   build-windows:
     name: Build windows-latest assets
+    needs: prepare-model
     runs-on: windows-latest
     timeout-minutes: 180
     steps:
@@ -99,6 +143,12 @@ jobs:
           if ($tagCommit -ne $headCommit) {
             throw "Checked-out commit $headCommit does not match $env:RELEASE_TAG ($tagCommit)."
           }
+
+      - name: Download bundled model
+        uses: actions/download-artifact@v8
+        with:
+          name: release-model
+          path: models/yolo26
 
       - name: Select pinned Rust toolchain
         shell: pwsh
@@ -146,20 +196,36 @@ jobs:
             printf '  %s\n' "${assets[@]}" >&2
             exit 1
           fi
-          printf '%s\n' "${assets[@]}"
+          for asset in "${assets[@]}"; do
+            archive_root="$(basename "${asset}" .zip)"
+            if [[ "${asset}" == *windows-latest.zip ]]; then
+              executable="yolo26-seg.exe"
+            else
+              executable="yolo26-seg"
+            fi
+            unzip -t "${asset}" >/dev/null
+            entries="$(mktemp)"
+            unzip -Z1 "${asset}" >"${entries}"
+            grep -Fxq "${archive_root}/${executable}" "${entries}"
+            grep -Fxq "${archive_root}/models/yolo26n-seg.onnx" "${entries}"
+            rm -f "${entries}"
+            printf '%s: executable and model present\n' "${asset}"
+          done
 
       - name: Create or update release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RELEASE_NOTES: Self-contained C++ and Rust binaries for macOS and Windows, including the AGPL-3.0 Ultralytics YOLO26n segmentation model.
         run: |
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release upload "${RELEASE_TAG}" release-assets/*.zip --clobber
+            gh release edit "${RELEASE_TAG}" --title "${RELEASE_TAG}" --notes "${RELEASE_NOTES}"
           else
             gh release create "${RELEASE_TAG}" release-assets/*.zip \
               --verify-tag \
               --title "${RELEASE_TAG}" \
               --generate-notes \
-              --notes "Prebuilt C++ and Rust binaries for macOS and Windows. ONNX models are intentionally not included."
+              --notes "${RELEASE_NOTES}"
           fi

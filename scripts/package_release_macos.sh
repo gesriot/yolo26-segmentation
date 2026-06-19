@@ -7,6 +7,10 @@ readonly OUTPUT_DIR="${2:-${ROOT_DIR}/dist}"
 readonly OPENCV_ROOT="${ROOT_DIR}/third_party/opencv/5.0.0-alpha"
 readonly OPENCV_LIB_DIR="${OPENCV_ROOT}/install/lib"
 readonly STAGING_ROOT="${OUTPUT_DIR}/.staging-macos"
+readonly MODEL_DIR="${RELEASE_MODEL_DIR:-${ROOT_DIR}/models/yolo26}"
+readonly MODEL_PATH="${MODEL_DIR}/yolo26n-seg.onnx"
+readonly MODEL_INFO="${MODEL_DIR}/MODEL_INFO.md"
+readonly MODEL_LICENSE="${MODEL_DIR}/ULTRALYTICS-AGPL-3.0.txt"
 
 if [[ ! "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
     printf 'Usage: %s <vMAJOR.MINOR.PATCH> [output-directory]\n' "${BASH_SOURCE[0]}" >&2
@@ -28,6 +32,12 @@ for path in "${CPP_EXECUTABLE}" "${RUST_EXECUTABLE}"; do
         exit 1
     fi
 done
+for path in "${MODEL_PATH}" "${MODEL_INFO}" "${MODEL_LICENSE}"; do
+    if [[ ! -f "${path}" ]]; then
+        printf 'Bundled model artifact not found: %s\n' "${path}" >&2
+        exit 1
+    fi
+done
 
 mkdir -p "${OUTPUT_DIR}"
 rm -rf "${STAGING_ROOT}"
@@ -42,13 +52,16 @@ package_implementation() {
 
     mkdir -p \
         "${package_dir}/classes" \
+        "${package_dir}/models" \
         "${package_dir}/sample" \
         "${package_dir}/licenses"
     cp "${executable}" "${package_dir}/yolo26-seg"
     cp "${ROOT_DIR}/shared/classes/coco80.txt" "${package_dir}/classes/"
     cp "${ROOT_DIR}/shared/testdata/bus.jpg" "${package_dir}/sample/"
     cp "${ROOT_DIR}/LICENSE" "${package_dir}/LICENSE"
-    cp "${ROOT_DIR}/models/README.md" "${package_dir}/MODEL_REQUIRED.md"
+    cp "${MODEL_PATH}" "${package_dir}/models/yolo26n-seg.onnx"
+    cp "${MODEL_INFO}" "${package_dir}/models/MODEL_INFO.md"
+    cp "${MODEL_LICENSE}" "${package_dir}/licenses/Ultralytics-AGPL-3.0.txt"
     cp "${OPENCV_ROOT}/src/LICENSE" "${package_dir}/licenses/OpenCV-LICENSE"
     cp -R "${OPENCV_ROOT}/install/share/licenses/opencv5" \
         "${package_dir}/licenses/OpenCV-third-party"
@@ -66,18 +79,19 @@ package_implementation() {
     cat >"${package_dir}/README.txt" <<EOF
 YOLO26 segmentation ${VERSION} (${implementation}, macos-15)
 
-This archive is self-contained except for the ONNX model. OpenCV 5 runtime
-libraries, the COCO class list and a sample image are included.
+This archive is self-contained. It includes the YOLO26n segmentation ONNX model,
+OpenCV 5 runtime libraries, the COCO class list and a sample image.
 
 Example:
   ./yolo26-seg \\
-    --model /path/to/yolo26s-seg.onnx \\
+    --model models/yolo26n-seg.onnx \\
     --input sample/bus.jpg \\
     --classes classes/coco80.txt \\
     --output result.png \\
     --json result.json
 
-See MODEL_REQUIRED.md for the expected model names and tensor contract.
+The project code is MIT licensed. The bundled Ultralytics model is AGPL-3.0;
+see models/MODEL_INFO.md and licenses/Ultralytics-AGPL-3.0.txt.
 EOF
 
     # CMake embeds its build-tree OpenCV directory as an rpath. Remove every
@@ -123,16 +137,39 @@ EOF
     codesign --force --sign - "${package_dir}"/*.dylib
     codesign --force --sign - "${package_dir}/yolo26-seg"
 
-    if find "${package_dir}" -type f -iname '*.onnx' -print -quit | grep -q .; then
-        printf 'An ONNX model was accidentally added to %s\n' "${package_dir}" >&2
-        exit 1
-    fi
-
-    env DYLD_LIBRARY_PATH= DYLD_FALLBACK_LIBRARY_PATH= \
-        "${package_dir}/yolo26-seg" --help >/dev/null
+    (
+        cd "${package_dir}"
+        shasum -a 256 yolo26-seg models/yolo26n-seg.onnx >SHA256SUMS.txt
+    )
 
     rm -f "${archive}"
     ditto -c -k --keepParent --norsrc "${package_dir}" "${archive}"
+
+    # Verify the final ZIP, not merely the staging directory. This catches an
+    # omitted executable, lost mode bits, missing model or broken bundled rpath.
+    local verify_root="${STAGING_ROOT}/verify-${implementation}"
+    local verify_package="${verify_root}/${asset_name}"
+    rm -rf "${verify_root}"
+    mkdir -p "${verify_root}"
+    ditto -x -k "${archive}" "${verify_root}"
+    if [[ ! -x "${verify_package}/yolo26-seg" ]]; then
+        printf 'Executable is missing from final archive: %s\n' "${archive}" >&2
+        exit 1
+    fi
+    if [[ ! -s "${verify_package}/models/yolo26n-seg.onnx" ]]; then
+        printf 'Bundled model is missing from final archive: %s\n' "${archive}" >&2
+        exit 1
+    fi
+    env DYLD_LIBRARY_PATH= DYLD_FALLBACK_LIBRARY_PATH= \
+        "${verify_package}/yolo26-seg" \
+        --model "${verify_package}/models/yolo26n-seg.onnx" \
+        --input "${verify_package}/sample/bus.jpg" \
+        --classes "${verify_package}/classes/coco80.txt" \
+        --output "${verify_root}/result.png" \
+        --json "${verify_root}/result.json" \
+        --warmup 0 \
+        --iterations 1 >/dev/null
+    rm -rf "${verify_root}"
     printf 'Created %s\n' "${archive}"
 }
 
