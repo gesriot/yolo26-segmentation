@@ -3,11 +3,28 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use opencv::core::{self, Mat, Point, Scalar};
 use opencv::prelude::*;
 use opencv::{imgcodecs, imgproc};
-use yolo_seg::{Detection, Yolo26Config, Yolo26Segmenter};
+use yolo_seg::{Detection, Engine, Yolo26Config, Yolo26Segmenter};
+
+#[derive(Clone, Copy, ValueEnum)]
+enum EngineArg {
+    /// ONNX Runtime (default)
+    Ort,
+    /// OpenCV DNN
+    Opencv,
+}
+
+impl From<EngineArg> for Engine {
+    fn from(argument: EngineArg) -> Self {
+        match argument {
+            EngineArg::Ort => Engine::OnnxRuntime,
+            EngineArg::Opencv => Engine::OpencvDnn,
+        }
+    }
+}
 
 /// YOLO26 segmentation over a single image, emitting a rendered PNG and JSON.
 #[derive(Parser)]
@@ -23,6 +40,8 @@ struct Args {
     json: PathBuf,
     #[arg(long)]
     classes: Option<PathBuf>,
+    #[arg(long, value_enum, default_value_t = EngineArg::Ort)]
+    engine: EngineArg,
     #[arg(long, default_value_t = 0.25)]
     conf: f32,
     #[arg(long = "mask-threshold", default_value_t = 0.5)]
@@ -138,6 +157,11 @@ fn write_json(
     writeln!(out, "{{")?;
     writeln!(out, "  \"schema_version\": 1,")?;
     writeln!(out, "  \"implementation\": \"yolo26-rust\",")?;
+    writeln!(
+        out,
+        "  \"engine\": \"{}\",",
+        Engine::from(args.engine).as_str()
+    )?;
     writeln!(out, "  \"opencv_version\": \"{}\",", core::CV_VERSION)?;
     writeln!(out, "  \"model\": \"{}\",", json_escape(&model))?;
     writeln!(out, "  \"input\": \"{}\",", json_escape(&input))?;
@@ -213,6 +237,7 @@ fn main() -> Result<()> {
     let config = Yolo26Config {
         confidence_threshold: args.conf,
         mask_threshold: args.mask_threshold,
+        engine: args.engine.into(),
         ..Yolo26Config::default()
     };
     let mut segmenter = Yolo26Segmenter::new(&args.model, config)?;
@@ -241,7 +266,11 @@ fn main() -> Result<()> {
     write_json(&args, &image, &prediction.detections, &class_names)?;
 
     let t = prediction.timing;
-    println!("OpenCV {}", core::CV_VERSION);
+    println!(
+        "OpenCV {}, engine {}",
+        core::CV_VERSION,
+        Engine::from(args.engine).as_str()
+    );
     println!("Detections: {}", prediction.detections.len());
     println!(
         "Timing (last iteration): preprocess {:.2} ms, inference {:.2} ms, postprocess {:.2} ms, total {:.2} ms",

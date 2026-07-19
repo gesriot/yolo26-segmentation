@@ -6,4 +6,5 @@ license.workspace = true
 
 [dependencies]
 opencv = { workspace = true, features = ["imgproc", "dnn"] }
+ort.workspace = true
 thiserror.workspace = true

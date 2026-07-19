@@ -91,6 +91,11 @@ The CLI accepts the same arguments as the C++ one and emits the same JSON schema
 (`implementation: "yolo26-rust"`). On the same model and image the C++ and Rust
 detections are identical.
 
+The Rust CLI additionally selects the inference engine with
+`--engine ort|opencv` (default `ort`): ONNX Runtime (statically linked through
+the `ort` crate) runs the same model roughly 2.5-3x faster than the OpenCV DNN
+classic engine on CPU, with identical boxes and masks.
+
 ## Build and verify everything on Windows
 
 Open an ordinary PowerShell terminal from the repository root and run:

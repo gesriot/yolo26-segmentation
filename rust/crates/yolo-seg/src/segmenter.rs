@@ -2,9 +2,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use opencv::core::{self, Mat, MatTraitConst, Rect, Scalar, Size};
-use opencv::dnn::{self, NetTrait, NetTraitConst};
 use opencv::prelude::*;
 
+use crate::engine::{make_backend, Engine, InferenceBackend, TensorView};
 use crate::error::Error;
 use crate::Result;
 
@@ -15,6 +15,7 @@ pub struct Yolo26Config {
     pub input_height: i32,
     pub confidence_threshold: f32,
     pub mask_threshold: f32,
+    pub engine: Engine,
 }
 
 impl Default for Yolo26Config {
@@ -24,6 +25,7 @@ impl Default for Yolo26Config {
             input_height: 640,
             confidence_threshold: 0.25,
             mask_threshold: 0.5,
+            engine: Engine::OnnxRuntime,
         }
     }
 }
@@ -53,65 +55,16 @@ pub struct Prediction {
 }
 
 struct Letterbox {
-    image: Mat,
     scale: f64,
     left: i32,
     top: i32,
 }
 
+const PIXEL_SCALE: f32 = 1.0 / 255.0;
+const PAD_VALUE: f32 = 114.0 * PIXEL_SCALE;
+
 fn elapsed_ms(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
-}
-
-fn letterbox(source: &Mat, target_width: i32, target_height: i32) -> Result<Letterbox> {
-    let cols = source.cols();
-    let rows = source.rows();
-    let scale = f64::min(
-        f64::from(target_width) / f64::from(cols),
-        f64::from(target_height) / f64::from(rows),
-    );
-    let resized_width = (f64::from(cols) * scale).round() as i32;
-    let resized_height = (f64::from(rows) * scale).round() as i32;
-
-    let mut resized = Mat::default();
-    if cols != resized_width || rows != resized_height {
-        opencv::imgproc::resize(
-            source,
-            &mut resized,
-            Size::new(resized_width, resized_height),
-            0.0,
-            0.0,
-            opencv::imgproc::INTER_LINEAR,
-        )?;
-    } else {
-        resized = source.clone();
-    }
-
-    let half_width = f64::from(target_width - resized_width) / 2.0;
-    let half_height = f64::from(target_height - resized_height) / 2.0;
-    let left = (half_width - 0.1).round() as i32;
-    let top = (half_height - 0.1).round() as i32;
-    let right = (half_width + 0.1).round() as i32;
-    let bottom = (half_height + 0.1).round() as i32;
-
-    let mut image = Mat::default();
-    core::copy_make_border(
-        &resized,
-        &mut image,
-        top,
-        bottom,
-        left,
-        right,
-        core::BORDER_CONSTANT,
-        Scalar::new(114.0, 114.0, 114.0, 0.0),
-    )?;
-
-    Ok(Letterbox {
-        image,
-        scale,
-        left,
-        top,
-    })
 }
 
 fn map_box_to_source(row: &[f32], transform: &Letterbox, source: Size) -> Rect {
@@ -132,15 +85,14 @@ fn map_box_to_source(row: &[f32], transform: &Letterbox, source: Size) -> Rect {
 
 fn reconstruct_box_mask(
     coefficients: &[f32],
-    prototypes: &Mat,
+    prototypes: &TensorView<'_>,
     transform: &Letterbox,
     bbox: Rect,
     config: &Yolo26Config,
 ) -> Result<Mat> {
-    let proto_size = prototypes.mat_size();
-    let channels = proto_size[1] as usize;
-    let proto_height = proto_size[2];
-    let proto_width = proto_size[3];
+    let channels = prototypes.shape[1] as usize;
+    let proto_height = prototypes.shape[2];
+    let proto_width = prototypes.shape[3];
 
     // Map the source-space bbox into the prototype grid and reconstruct only
     // that sub-region. Mixing and applying the sigmoid over the full grid per
@@ -163,10 +115,9 @@ fn reconstruct_box_mask(
     let grid = (proto_height * proto_width) as usize;
     let stride = proto_width as usize;
     let origin = (y0 as usize) * stride + x0 as usize;
-    let proto_data = prototypes.data_typed::<f32>()?;
     let mut logits = vec![0.0_f32; region_height * region_width];
     for (channel, &coefficient) in coefficients.iter().enumerate().take(channels) {
-        let plane = &proto_data[channel * grid..(channel + 1) * grid];
+        let plane = &prototypes.data[channel * grid..(channel + 1) * grid];
         for row in 0..region_height {
             let source = &plane[origin + row * stride..][..region_width];
             let target = &mut logits[row * region_width..][..region_width];
@@ -201,11 +152,30 @@ fn reconstruct_box_mask(
     Ok(box_mask)
 }
 
+fn validate_outputs(detections: &TensorView<'_>, prototypes: &TensorView<'_>) -> Result<()> {
+    if detections.shape.len() != 3 || detections.shape[0] != 1 || detections.shape[2] < 7 {
+        return Err(Error::ModelOutput(
+            "Unexpected YOLO26 detection tensor shape".to_owned(),
+        ));
+    }
+    if prototypes.shape.len() != 4 || prototypes.shape[0] != 1 {
+        return Err(Error::ModelOutput(
+            "Unexpected YOLO26 prototype tensor shape".to_owned(),
+        ));
+    }
+    if detections.shape[2] != prototypes.shape[1] + 6 {
+        return Err(Error::ModelOutput(
+            "Detection mask coefficients do not match prototype channels".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Loaded YOLO26 segmentation model. Mirrors C++ `Yolo26Segmenter`.
 pub struct Yolo26Segmenter {
     config: Yolo26Config,
-    net: dnn::Net,
-    output_names: core::Vector<String>,
+    backend: Box<dyn InferenceBackend>,
+    blob: Vec<f32>,
 }
 
 impl Yolo26Segmenter {
@@ -216,25 +186,69 @@ impl Yolo26Segmenter {
             ));
         }
 
-        let model = model_path.to_string_lossy();
-        // The new OpenCV 5 graph engine cannot load these YOLO26 ONNX exports,
-        // so the classic engine is used explicitly.
-        let mut net = dnn::read_net(&model, "", "", dnn::ENGINE_CLASSIC)?;
-        net.set_preferable_backend(dnn::DNN_BACKEND_OPENCV)?;
-        net.set_preferable_target(dnn::DNN_TARGET_CPU)?;
-
-        let output_names = net.get_unconnected_out_layers_names()?;
-        if output_names.len() != 2 {
-            return Err(Error::ModelOutput(
-                "YOLO26 ONNX model must expose two outputs".to_owned(),
-            ));
-        }
-
         Ok(Self {
             config,
-            net,
-            output_names,
+            backend: make_backend(config.engine, model_path)?,
+            blob: Vec::new(),
         })
+    }
+
+    /// Letterbox-resizes the image and writes the normalized RGB planes of the
+    /// NCHW blob directly, fusing the border padding, BGR->RGB swap, float
+    /// conversion and HWC->CHW transposition into one pass.
+    fn fill_blob(&mut self, image: &Mat) -> Result<Letterbox> {
+        let input_width = self.config.input_width;
+        let input_height = self.config.input_height;
+        let scale = f64::min(
+            f64::from(input_width) / f64::from(image.cols()),
+            f64::from(input_height) / f64::from(image.rows()),
+        );
+        let resized_width = (f64::from(image.cols()) * scale).round() as i32;
+        let resized_height = (f64::from(image.rows()) * scale).round() as i32;
+
+        let mut resized = Mat::default();
+        if image.cols() != resized_width || image.rows() != resized_height {
+            opencv::imgproc::resize(
+                image,
+                &mut resized,
+                Size::new(resized_width, resized_height),
+                0.0,
+                0.0,
+                opencv::imgproc::INTER_LINEAR,
+            )?;
+        } else {
+            resized = image.clone();
+        }
+
+        let left = ((f64::from(input_width - resized_width) / 2.0) - 0.1).round() as i32;
+        let top = ((f64::from(input_height - resized_height) / 2.0) - 0.1).round() as i32;
+
+        let plane_size = (input_width * input_height) as usize;
+        self.blob.clear();
+        self.blob.resize(3 * plane_size, PAD_VALUE);
+
+        let source = resized.data_bytes()?;
+        let source_stride = (resized_width * 3) as usize;
+        let blob_stride = input_width as usize;
+        let content_origin = (top as usize) * blob_stride + left as usize;
+        // Blob channel order is RGB; the source rows are BGR.
+        for channel in 0..3_usize {
+            let source_channel = 2 - channel;
+            let plane = &mut self.blob[channel * plane_size..][..plane_size];
+            for row in 0..resized_height as usize {
+                let source_row = &source[row * source_stride..][..source_stride];
+                let target =
+                    &mut plane[content_origin + row * blob_stride..][..resized_width as usize];
+                for (target_value, pixel) in target
+                    .iter_mut()
+                    .zip(source_row[source_channel..].iter().step_by(3))
+                {
+                    *target_value = f32::from(*pixel) * PIXEL_SCALE;
+                }
+            }
+        }
+
+        Ok(Letterbox { scale, left, top })
     }
 
     pub fn predict(&mut self, image: &Mat) -> Result<Prediction> {
@@ -247,38 +261,27 @@ impl Yolo26Segmenter {
         let total_start = Instant::now();
 
         let preprocess_start = Instant::now();
-        let transform = letterbox(image, self.config.input_width, self.config.input_height)?;
-        let blob = dnn::blob_from_image(
-            &transform.image,
-            1.0 / 255.0,
-            Size::new(self.config.input_width, self.config.input_height),
-            Scalar::default(),
-            true,
-            false,
-            core::CV_32F,
-        )?;
+        let transform = self.fill_blob(image)?;
         let preprocess_ms = elapsed_ms(preprocess_start);
 
         let inference_start = Instant::now();
-        self.net.set_input(&blob, "", 1.0, Scalar::default())?;
-        let mut outputs = core::Vector::<Mat>::new();
-        self.net.forward(&mut outputs, &self.output_names)?;
+        let blob = std::mem::take(&mut self.blob);
+        let shape = [1, 3, self.config.input_height, self.config.input_width];
+        let outputs = self.backend.forward(&blob, shape)?;
         let inference_ms = elapsed_ms(inference_start);
 
         let postprocess_start = Instant::now();
-        validate_outputs(&outputs)?;
-        let detection_tensor = outputs.get(0)?;
-        let prototypes = outputs.get(1)?;
+        let detection_tensor = outputs.detections;
+        let prototypes = outputs.prototypes;
+        validate_outputs(&detection_tensor, &prototypes)?;
 
-        let detection_size = detection_tensor.mat_size();
-        let row_count = detection_size[1];
-        let row_width = detection_size[2] as usize;
+        let row_count = detection_tensor.shape[1] as usize;
+        let row_width = detection_tensor.shape[2] as usize;
         let source = image.size()?;
-        let data = detection_tensor.data_typed::<f32>()?;
 
-        let mut detections = Vec::with_capacity(row_count as usize);
-        for row_index in 0..row_count as usize {
-            let row = &data[row_index * row_width..(row_index + 1) * row_width];
+        let mut detections = Vec::with_capacity(row_count);
+        for row_index in 0..row_count {
+            let row = &detection_tensor.data[row_index * row_width..(row_index + 1) * row_width];
             if !row[4].is_finite() || row[4] < self.config.confidence_threshold {
                 continue;
             }
@@ -297,6 +300,7 @@ impl Yolo26Segmenter {
             });
         }
         let postprocess_ms = elapsed_ms(postprocess_start);
+        self.blob = blob;
 
         Ok(Prediction {
             detections,
@@ -308,33 +312,4 @@ impl Yolo26Segmenter {
             },
         })
     }
-}
-
-fn validate_outputs(outputs: &core::Vector<Mat>) -> Result<()> {
-    if outputs.len() != 2 {
-        return Err(Error::ModelOutput(
-            "YOLO26 requires exactly two output tensors".to_owned(),
-        ));
-    }
-    let detection = outputs.get(0)?;
-    let prototypes = outputs.get(1)?;
-    let det_size = detection.mat_size();
-    let proto_size = prototypes.mat_size();
-
-    if detection.dims() != 3 || det_size[0] != 1 || det_size[2] < 7 {
-        return Err(Error::ModelOutput(
-            "Unexpected YOLO26 detection tensor shape".to_owned(),
-        ));
-    }
-    if prototypes.dims() != 4 || proto_size[0] != 1 {
-        return Err(Error::ModelOutput(
-            "Unexpected YOLO26 prototype tensor shape".to_owned(),
-        ));
-    }
-    if det_size[2] != proto_size[1] + 6 {
-        return Err(Error::ModelOutput(
-            "Detection mask coefficients do not match prototype channels".to_owned(),
-        ));
-    }
-    Ok(())
 }
