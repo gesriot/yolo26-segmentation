@@ -10,6 +10,7 @@ out/
 # Project-local OpenCV checkout, build tree and installation
 /third_party/opencv/*
 !/third_party/opencv/README.md
+/third_party/onnxruntime/
 /third_party/libclang/
 /third_party/tools/
 

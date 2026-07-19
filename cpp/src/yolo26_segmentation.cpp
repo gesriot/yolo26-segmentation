@@ -1,10 +1,13 @@
 #include "yolo_seg/yolo26_segmentation.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include <opencv2/imgproc.hpp>
 
@@ -13,51 +16,22 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
+constexpr float pixel_scale = 1.0F / 255.0F;
+constexpr float pad_value = 114.0F * pixel_scale;
+
 struct LetterboxResult {
-    cv::Mat image;
     double scale = 1.0;
     int left = 0;
     int top = 0;
-    int resized_width = 0;
-    int resized_height = 0;
 };
 
-double elapsed_ms(Clock::time_point start, Clock::time_point end)
+[[nodiscard]] double elapsed_ms(Clock::time_point start, Clock::time_point end) noexcept
 {
     return std::chrono::duration<double, std::milli>(end - start).count();
 }
 
-LetterboxResult letterbox(const cv::Mat& source, int target_width, int target_height)
-{
-    LetterboxResult result;
-    result.scale = std::min(
-        static_cast<double>(target_width) / source.cols,
-        static_cast<double>(target_height) / source.rows);
-    result.resized_width = static_cast<int>(std::round(source.cols * result.scale));
-    result.resized_height = static_cast<int>(std::round(source.rows * result.scale));
-
-    cv::Mat resized;
-    if (source.cols != result.resized_width || source.rows != result.resized_height) {
-        cv::resize(source, resized, cv::Size(result.resized_width, result.resized_height));
-    }
-    else {
-        resized = source;
-    }
-
-    const double half_width = (target_width - result.resized_width) / 2.0;
-    const double half_height = (target_height - result.resized_height) / 2.0;
-    result.left = static_cast<int>(std::round(half_width - 0.1));
-    result.top = static_cast<int>(std::round(half_height - 0.1));
-    const int right = static_cast<int>(std::round(half_width + 0.1));
-    const int bottom = static_cast<int>(std::round(half_height + 0.1));
-
-    cv::copyMakeBorder(resized, result.image, result.top, bottom, result.left, right,
-                       cv::BORDER_CONSTANT, cv::Scalar(114, 114, 114));
-    return result;
-}
-
-cv::Rect map_box_to_source(const float* row, const LetterboxResult& transform,
-                           const cv::Size& source_size)
+[[nodiscard]] cv::Rect map_box_to_source(const float* row, const LetterboxResult& transform,
+                                         const cv::Size& source_size) noexcept
 {
     const double x1 = (row[0] - transform.left) / transform.scale;
     const double y1 = (row[1] - transform.top) / transform.scale;
@@ -74,7 +48,7 @@ cv::Rect map_box_to_source(const float* row, const LetterboxResult& transform,
     return {left, top, right - left, bottom - top};
 }
 
-void validate_outputs(const std::vector<cv::Mat>& outputs)
+void validate_outputs(std::span<const cv::Mat> outputs)
 {
     if (outputs.size() != 2) {
         throw std::runtime_error("YOLO26 requires exactly two output tensors");
@@ -90,38 +64,56 @@ void validate_outputs(const std::vector<cv::Mat>& outputs)
     }
 }
 
-cv::Mat reconstruct_box_mask(const float* coefficients, const cv::Mat& prototypes,
-                             const LetterboxResult& transform, const cv::Size& source_size,
-                             const cv::Rect& box, const Yolo26Config& config)
+// Maps the source-space box into the prototype grid, mixes the coefficients
+// with only that prototype region and upsamples it straight to the box size.
+// Reconstructing the full-frame mask per detection (prototype grid -> network
+// input -> source frame) is much slower when only the box region is kept.
+[[nodiscard]] cv::Mat reconstruct_box_mask(std::span<const float> coefficients,
+                                           const cv::Mat& prototypes,
+                                           const LetterboxResult& transform,
+                                           const cv::Rect& box, const Yolo26Config& config)
 {
     const int channels = prototypes.size[1];
     const int proto_height = prototypes.size[2];
     const int proto_width = prototypes.size[3];
 
-    cv::Mat coefficient_matrix(1, channels, CV_32F,
-                               const_cast<float*>(coefficients));
-    cv::Mat prototype_matrix(channels, proto_height * proto_width, CV_32F,
-                             const_cast<float*>(prototypes.ptr<float>()));
-    cv::Mat logits = coefficient_matrix * prototype_matrix;
-    logits = logits.reshape(1, proto_height);
+    const double fx = static_cast<double>(proto_width) / config.input_width;
+    const double fy = static_cast<double>(proto_height) / config.input_height;
+    const auto to_proto_x = [&](int source_x) {
+        return (transform.left + source_x * transform.scale) * fx;
+    };
+    const auto to_proto_y = [&](int source_y) {
+        return (transform.top + source_y * transform.scale) * fy;
+    };
+
+    const int x0 = std::clamp(
+        static_cast<int>(std::floor(to_proto_x(box.x))), 0, proto_width - 1);
+    const int y0 = std::clamp(
+        static_cast<int>(std::floor(to_proto_y(box.y))), 0, proto_height - 1);
+    const int x1 = std::clamp(
+        static_cast<int>(std::ceil(to_proto_x(box.x + box.width))), x0 + 1, proto_width);
+    const int y1 = std::clamp(
+        static_cast<int>(std::ceil(to_proto_y(box.y + box.height))), y0 + 1, proto_height);
+    const int region_height = y1 - y0;
+    const int region_width = x1 - x0;
+
+    const std::array<cv::Range, 4> region{
+        cv::Range(0, 1), cv::Range::all(), cv::Range(y0, y1), cv::Range(x0, x1)};
+    cv::Mat region_prototypes =
+        prototypes(region.data()).clone().reshape(1, channels);
+
+    const cv::Mat coefficient_matrix(
+        1, channels, CV_32F, const_cast<float*>(coefficients.data()));
+    cv::Mat logits = coefficient_matrix * region_prototypes;
+    logits = logits.reshape(1, region_height);
 
     cv::Mat negative_exp;
     cv::exp(-logits, negative_exp);
-    cv::Mat probabilities = 1.0 / (1.0 + negative_exp);
+    const cv::Mat probabilities = 1.0 / (1.0 + negative_exp);
 
-    cv::Mat input_mask;
-    cv::resize(probabilities, input_mask,
-               cv::Size(config.input_width, config.input_height), 0.0, 0.0,
-               cv::INTER_LINEAR);
-
-    const cv::Rect content_rect(
-        transform.left, transform.top, transform.resized_width, transform.resized_height);
-    cv::Mat source_mask;
-    cv::resize(input_mask(content_rect), source_mask, source_size, 0.0, 0.0,
-               cv::INTER_LINEAR);
-
-    cv::Mat box_mask = source_mask(box) > config.mask_threshold;
-    return box_mask;
+    cv::Mat box_probabilities;
+    cv::resize(probabilities, box_probabilities, box.size(), 0.0, 0.0, cv::INTER_LINEAR);
+    return box_probabilities > config.mask_threshold;
 }
 
 } // namespace
@@ -129,18 +121,10 @@ cv::Mat reconstruct_box_mask(const float* coefficients, const cv::Mat& prototype
 Yolo26Segmenter::Yolo26Segmenter(const std::filesystem::path& model_path,
                                  Yolo26Config config)
     : config_(config),
-      // The new OpenCV 5 graph engine cannot load these YOLO26 ONNX exports, so
-      // the classic engine is used explicitly.
-      network_(cv::dnn::readNet(model_path.string(), "", "", cv::dnn::ENGINE_CLASSIC))
+      engine_(make_engine(config.engine, model_path))
 {
     if (config_.input_width <= 0 || config_.input_height <= 0) {
         throw std::invalid_argument("YOLO26 input dimensions must be positive");
-    }
-    network_.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
-    network_.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
-    output_names_ = network_.getUnconnectedOutLayersNames();
-    if (output_names_.size() != 2) {
-        throw std::runtime_error("YOLO26 ONNX model must expose two outputs");
     }
 }
 
@@ -153,18 +137,52 @@ Prediction Yolo26Segmenter::predict(const cv::Mat& image)
     Prediction prediction;
     const auto total_start = Clock::now();
 
+    // Letterbox-resize the image and write the normalized RGB planes of the
+    // NCHW blob directly, fusing the border padding, BGR->RGB swap, float
+    // conversion and HWC->CHW transposition into one pass.
     const auto preprocess_start = Clock::now();
-    const LetterboxResult transformed =
-        letterbox(image, config_.input_width, config_.input_height);
-    cv::Mat blob = cv::dnn::blobFromImage(
-        transformed.image, 1.0 / 255.0,
-        cv::Size(config_.input_width, config_.input_height), {}, true, false);
+    LetterboxResult transformed;
+    transformed.scale = std::min(
+        static_cast<double>(config_.input_width) / image.cols,
+        static_cast<double>(config_.input_height) / image.rows);
+    const int resized_width =
+        static_cast<int>(std::round(image.cols * transformed.scale));
+    const int resized_height =
+        static_cast<int>(std::round(image.rows * transformed.scale));
+
+    cv::Mat resized;
+    if (image.cols != resized_width || image.rows != resized_height) {
+        cv::resize(image, resized, cv::Size(resized_width, resized_height));
+    }
+    else {
+        resized = image;
+    }
+    transformed.left = static_cast<int>(
+        std::round((config_.input_width - resized_width) / 2.0 - 0.1));
+    transformed.top = static_cast<int>(
+        std::round((config_.input_height - resized_height) / 2.0 - 0.1));
+
+    const int plane_size = config_.input_width * config_.input_height;
+    blob_.assign(static_cast<std::size_t>(3) * plane_size, pad_value);
+    for (int channel = 0; channel < 3; ++channel) {
+        const int source_channel = 2 - channel;  // BGR rows -> RGB planes
+        float* plane = blob_.data() + static_cast<std::ptrdiff_t>(channel) * plane_size;
+        for (int row = 0; row < resized_height; ++row) {
+            const uchar* source_row = resized.ptr<uchar>(row);
+            float* target = plane
+                + static_cast<std::ptrdiff_t>(transformed.top + row) * config_.input_width
+                + transformed.left;
+            for (int column = 0; column < resized_width; ++column) {
+                target[column] = source_row[3 * column + source_channel] * pixel_scale;
+            }
+        }
+    }
+    const std::array<int, 4> blob_shape{1, 3, config_.input_height, config_.input_width};
+    const cv::Mat blob(4, blob_shape.data(), CV_32F, blob_.data());
     const auto preprocess_end = Clock::now();
 
     const auto inference_start = preprocess_end;
-    network_.setInput(blob);
-    std::vector<cv::Mat> outputs;
-    network_.forward(outputs, output_names_);
+    const std::span<const cv::Mat> outputs = engine_->forward(blob);
     const auto inference_end = Clock::now();
 
     const auto postprocess_start = inference_end;
@@ -189,7 +207,8 @@ Prediction Yolo26Segmenter::predict(const cv::Mat& image)
             continue;
         }
         detection.box_mask = reconstruct_box_mask(
-            row + 6, prototypes, transformed, image.size(), detection.box, config_);
+            std::span<const float>{row + 6, static_cast<std::size_t>(row_width - 6)},
+            prototypes, transformed, detection.box, config_);
         prediction.detections.push_back(std::move(detection));
     }
     const auto postprocess_end = Clock::now();

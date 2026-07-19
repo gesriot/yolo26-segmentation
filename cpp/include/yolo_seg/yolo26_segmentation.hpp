@@ -1,10 +1,12 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <vector>
 
 #include <opencv2/core.hpp>
-#include <opencv2/dnn.hpp>
+
+#include "yolo_seg/inference.hpp"
 
 namespace yolo_seg {
 
@@ -13,6 +15,7 @@ struct Yolo26Config {
     int input_height = 640;
     float confidence_threshold = 0.25F;
     float mask_threshold = 0.5F;
+    Engine engine = Engine::onnxruntime;
 };
 
 struct Detection {
@@ -39,12 +42,14 @@ public:
     explicit Yolo26Segmenter(const std::filesystem::path& model_path,
                              Yolo26Config config = {});
 
-    Prediction predict(const cv::Mat& image);
+    [[nodiscard]] Prediction predict(const cv::Mat& image);
+
+    [[nodiscard]] const Yolo26Config& config() const noexcept { return config_; }
 
 private:
     Yolo26Config config_;
-    cv::dnn::Net network_;
-    std::vector<std::string> output_names_;
+    std::unique_ptr<InferenceEngine> engine_;
+    std::vector<float> blob_;
 };
 
 } // namespace yolo_seg

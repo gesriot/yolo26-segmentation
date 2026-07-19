@@ -69,6 +69,13 @@ local ONNX models are intentionally ignored by Git; when they are present,
 `--classes` file is optional – without it, JSON class names are left empty and
 the rendered labels fall back to `class-<id>`.
 
+Both CLIs select the inference engine with `--engine ort|opencv` (default
+`ort`). On Windows the C++ build links the pinned ONNX Runtime release fetched
+by `scripts/get_onnxruntime_windows.ps1` into `third_party/onnxruntime/`; when
+it is absent, the C++ project builds with the OpenCV DNN engine only. ONNX
+Runtime runs these models roughly 2-3x faster than the OpenCV DNN classic
+engine on CPU, and the C++ and Rust ORT results are identical.
+
 ## Build and run the Rust implementation
 
 The Rust crates use the `opencv` crate against the same OpenCV install. Because

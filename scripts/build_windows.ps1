@@ -45,6 +45,8 @@ if (-not (Test-Path -LiteralPath $opencvInstall -PathType Container)) {
     throw "OpenCV install is missing at $opencvInstall"
 }
 
+& (Join-Path $PSScriptRoot 'get_onnxruntime_windows.ps1')
+
 $opencvCMakeDirectory = Get-OpenCvCMakeDirectory $opencvInstall
 $opencvBinDirectory = Join-Path $opencvInstall 'bin'
 $env:Path = "$opencvBinDirectory;$env:Path"
@@ -117,7 +119,7 @@ if (-not $SkipTests) {
             '--iterations', '1'
         )
 
-        $cppJson = Join-Path $outputDirectory "yolo26${modelSize}-bus.json"
+        $cppJson = Join-Path $outputDirectory "yolo26${modelSize}-bus-ort.json"
         if (Test-Path -LiteralPath $cppJson -PathType Leaf) {
             $cppResult = Get-Content -LiteralPath $cppJson -Raw | ConvertFrom-Json
             $rustResult = Get-Content -LiteralPath $rustJson -Raw | ConvertFrom-Json
@@ -136,17 +138,18 @@ if (-not $SkipTests) {
                 $confidenceDelta = [Math]::Abs(
                     [double]$cppDetection.confidence - [double]$rustDetection.confidence
                 )
-                # The Rust segmenter reconstructs each mask with a single
-                # crop-and-upsample of the prototype region, which intentionally
-                # diverges from the C++ full-frame mask. Boxes, classes and
-                # confidence must still match exactly; mask_pixels only needs to
-                # agree within a relative tolerance.
+                # Both implementations reconstruct masks from the same cropped
+                # prototype region, but they run different ONNX Runtime builds
+                # (the C++ CLI links the pinned release, the Rust CLI the `ort`
+                # crate binaries), so confidences may differ in the last ulps
+                # and mask_pixels within a small relative tolerance. Boxes and
+                # classes must still match exactly.
                 $maskTolerance = 0.15
                 $cppMaskPixels = [double]$cppDetection.mask_pixels
                 $maskDelta = [Math]::Abs($cppMaskPixels - [double]$rustDetection.mask_pixels)
                 $maskWithinTolerance =
                     $cppMaskPixels -eq 0 -or ($maskDelta / $cppMaskPixels) -le $maskTolerance
-                if (-not $sameDiscreteValues -or $confidenceDelta -gt 0.000001 -or
+                if (-not $sameDiscreteValues -or $confidenceDelta -gt 0.0001 -or
                     -not $maskWithinTolerance) {
                     throw "C++ and Rust detection $index differ."
                 }

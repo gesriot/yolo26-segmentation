@@ -5,6 +5,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -30,8 +31,8 @@ void print_usage(const char* executable)
 {
     std::cerr << "Usage: " << executable
               << " --model MODEL.onnx --input IMAGE --output RESULT.png --json RESULT.json\n"
-                 "          [--classes CLASSES.txt] [--conf 0.25] [--mask-threshold 0.5]\n"
-                 "          [--warmup 1] [--iterations 1]\n";
+                 "          [--classes CLASSES.txt] [--engine ort|opencv] [--conf 0.25]\n"
+                 "          [--mask-threshold 0.5] [--warmup 1] [--iterations 1]\n";
 }
 
 Options parse_options(int argc, char** argv)
@@ -63,6 +64,17 @@ Options parse_options(int argc, char** argv)
         }
         else if (argument == "--classes") {
             options.classes = value;
+        }
+        else if (argument == "--engine") {
+            if (value == "ort" || value == "onnxruntime") {
+                options.config.engine = yolo_seg::Engine::onnxruntime;
+            }
+            else if (value == "opencv" || value == "opencv-dnn") {
+                options.config.engine = yolo_seg::Engine::opencv_dnn;
+            }
+            else {
+                throw std::runtime_error("Unknown engine (expected ort or opencv): " + value);
+            }
         }
         else if (argument == "--conf") {
             options.config.confidence_threshold = std::stof(value);
@@ -191,6 +203,7 @@ void write_json(const Options& options, const cv::Mat& image,
     stream << "{\n"
            << "  \"schema_version\": 1,\n"
            << "  \"implementation\": \"yolo26-cpp\",\n"
+           << "  \"engine\": \"" << yolo_seg::to_string(options.config.engine) << "\",\n"
            << "  \"opencv_version\": \"" << CV_VERSION << "\",\n"
            << "  \"model\": \"" << json_escape(options.model.filename().string()) << "\",\n"
            << "  \"input\": \"" << json_escape(options.input.filename().string()) << "\",\n"
@@ -250,12 +263,15 @@ int main(int argc, char** argv)
         yolo_seg::Yolo26Segmenter segmenter(options.model, options.config);
 
         for (int iteration = 0; iteration < options.warmup; ++iteration) {
-            segmenter.predict(image);
+            std::ignore = segmenter.predict(image);
         }
 
         yolo_seg::Prediction prediction;
+        std::vector<double> inference_samples;
+        inference_samples.reserve(static_cast<std::size_t>(options.iterations));
         for (int iteration = 0; iteration < options.iterations; ++iteration) {
             prediction = segmenter.predict(image);
+            inference_samples.push_back(prediction.timing.inference_ms);
         }
 
         ensure_parent_directory(options.output);
@@ -266,15 +282,22 @@ int main(int argc, char** argv)
         }
         write_json(options, image, prediction.detections, class_names);
 
-        std::cout << "OpenCV " << CV_VERSION << '\n'
+        std::cout << "OpenCV " << CV_VERSION << ", engine "
+                  << yolo_seg::to_string(options.config.engine) << '\n'
                   << "Detections: " << prediction.detections.size() << '\n'
                   << std::fixed << std::setprecision(2)
                   << "Timing (last iteration): preprocess "
                   << prediction.timing.preprocess_ms << " ms, inference "
                   << prediction.timing.inference_ms << " ms, postprocess "
                   << prediction.timing.postprocess_ms << " ms, total "
-                  << prediction.timing.total_ms << " ms\n"
-                  << "Image: " << options.output << '\n'
+                  << prediction.timing.total_ms << " ms\n";
+        if (options.iterations > 1) {
+            std::sort(inference_samples.begin(), inference_samples.end());
+            std::cout << "Inference over " << options.iterations << " iterations: min "
+                      << inference_samples.front() << " ms, median "
+                      << inference_samples[inference_samples.size() / 2] << " ms\n";
+        }
+        std::cout << "Image: " << options.output << '\n'
                   << "JSON: " << options.json << '\n';
         return 0;
     }
