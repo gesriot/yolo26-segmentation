@@ -221,8 +221,10 @@ fn main() -> Result<()> {
         segmenter.predict(&image)?;
     }
     let mut prediction = segmenter.predict(&image)?;
+    let mut inference_samples = vec![prediction.timing.inference_ms];
     for _ in 1..args.iterations {
         prediction = segmenter.predict(&image)?;
+        inference_samples.push(prediction.timing.inference_ms);
     }
 
     ensure_parent_directory(&args.output)?;
@@ -245,6 +247,15 @@ fn main() -> Result<()> {
         "Timing (last iteration): preprocess {:.2} ms, inference {:.2} ms, postprocess {:.2} ms, total {:.2} ms",
         t.preprocess_ms, t.inference_ms, t.postprocess_ms, t.total_ms
     );
+    if args.iterations > 1 {
+        inference_samples.sort_by(f64::total_cmp);
+        println!(
+            "Inference over {} iterations: min {:.2} ms, median {:.2} ms",
+            args.iterations,
+            inference_samples[0],
+            inference_samples[inference_samples.len() / 2]
+        );
+    }
     println!("Image: {:?}", args.output);
     println!("JSON: {:?}", args.json);
     Ok(())

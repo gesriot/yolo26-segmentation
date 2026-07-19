@@ -138,35 +138,14 @@ fn reconstruct_box_mask(
     config: &Yolo26Config,
 ) -> Result<Mat> {
     let proto_size = prototypes.mat_size();
-    let channels = proto_size[1];
+    let channels = proto_size[1] as usize;
     let proto_height = proto_size[2];
     let proto_width = proto_size[3];
 
-    // 1 x channels coefficient row and channels x (h*w) prototype matrix.
-    let coefficient_matrix = Mat::from_slice(coefficients)?;
-    let prototype_matrix = prototypes.reshape(1, channels)?;
-
-    let mut logits = Mat::default();
-    core::gemm(
-        &coefficient_matrix,
-        &prototype_matrix,
-        1.0,
-        &Mat::default(),
-        0.0,
-        &mut logits,
-        0,
-    )?;
-
-    // Sigmoid in place, then reshape to the prototype grid.
-    for value in logits.data_typed_mut::<f32>()? {
-        *value = 1.0 / (1.0 + (-*value).exp());
-    }
-    let mask_grid = logits.reshape(1, proto_height)?;
-    debug_assert_eq!(mask_grid.cols(), proto_width);
-
-    // Map the source-space bbox into the prototype grid and upsample only that
-    // sub-region straight to the box. Resizing the full-frame mask per detection
-    // (proto -> input -> source) is wasteful when only the box is kept.
+    // Map the source-space bbox into the prototype grid and reconstruct only
+    // that sub-region. Mixing and applying the sigmoid over the full grid per
+    // detection (let alone resizing the full frame) is wasteful when only the
+    // box is kept.
     let fx = f64::from(proto_width) / f64::from(config.input_width);
     let fy = f64::from(proto_height) / f64::from(config.input_height);
     let to_proto_x = |sx: i32| (f64::from(transform.left) + f64::from(sx) * transform.scale) * fx;
@@ -176,8 +155,32 @@ fn reconstruct_box_mask(
     let y0 = (to_proto_y(bbox.y).floor() as i32).clamp(0, proto_height - 1);
     let x1 = (to_proto_x(bbox.x + bbox.width).ceil() as i32).clamp(x0 + 1, proto_width);
     let y1 = (to_proto_y(bbox.y + bbox.height).ceil() as i32).clamp(y0 + 1, proto_height);
+    let region_width = (x1 - x0) as usize;
+    let region_height = (y1 - y0) as usize;
 
-    let proto_region = mask_grid.roi(Rect::new(x0, y0, x1 - x0, y1 - y0))?;
+    // logits[p] = sum over channels of coefficient[c] * prototype[c][p],
+    // accumulated row by row over the cropped region only.
+    let grid = (proto_height * proto_width) as usize;
+    let stride = proto_width as usize;
+    let origin = (y0 as usize) * stride + x0 as usize;
+    let proto_data = prototypes.data_typed::<f32>()?;
+    let mut logits = vec![0.0_f32; region_height * region_width];
+    for (channel, &coefficient) in coefficients.iter().enumerate().take(channels) {
+        let plane = &proto_data[channel * grid..(channel + 1) * grid];
+        for row in 0..region_height {
+            let source = &plane[origin + row * stride..][..region_width];
+            let target = &mut logits[row * region_width..][..region_width];
+            for (accumulator, &prototype) in target.iter_mut().zip(source) {
+                *accumulator += coefficient * prototype;
+            }
+        }
+    }
+    for value in &mut logits {
+        *value = 1.0 / (1.0 + (-*value).exp());
+    }
+
+    let probabilities = Mat::from_slice(&logits)?;
+    let proto_region = probabilities.reshape(1, region_height as i32)?;
     let mut box_region = Mat::default();
     opencv::imgproc::resize(
         &proto_region,
